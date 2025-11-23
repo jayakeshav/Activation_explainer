@@ -1,0 +1,10 @@
+name = "activation-explainer"
+main = "worker/index.js"
+compatibility_date = "2024-11-22"
+
+[ai]
+binding = "AI"
+
+[assets]
+binding = "ASSETS"
+directory = "./frontend"

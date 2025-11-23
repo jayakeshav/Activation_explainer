@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Activation Explainer</title>
+
+  <!-- Tailwind CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    /* Neuron bubbles */
+    .neuron {
+      width: 36px;
+      height: 36px;
+      border-radius: 9999px;
+      margin: 6px 0;
+      transition: transform 0.15s ease;
+      border: 2px solid #777;
+    }
+    .neuron:hover { transform: scale(1.15); }
+
+    /* Loading spinner */
+    .button-loading {
+      opacity: 0.7;
+      pointer-events: none;
+      position: relative;
+    }
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 3px solid rgba(255,255,255,0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      position: absolute;
+      right: -28px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: none;
+    }
+    .button-loading .spinner { display: inline-block; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+
+<body class="bg-gray-100 text-gray-900">
+
+  <div class="max-w-4xl mx-auto p-6">
+
+    <h1 class="text-3xl font-bold mb-6">Activation Explainer</h1>
+
+    <!-- JSON Input -->
+    <div class="bg-white p-6 rounded-xl shadow mb-6">
+      <textarea id="json"
+        class="w-full h-40 p-3 border rounded-lg font-mono text-sm"
+        placeholder='Paste activation JSON here...'></textarea>
+
+      <div class="flex items-center justify-between mt-4">
+        <div class="space-x-6">
+          <label class="inline-flex items-center space-x-2">
+            <input type="radio" name="mode" value="short" checked>
+            <span>Short Only</span>
+          </label>
+
+          <label class="inline-flex items-center space-x-2">
+            <input type="radio" name="mode" value="full">
+            <span>Short + Full</span>
+          </label>
+        </div>
+
+        <button id="explainBtn"
+          onclick="explain()"
+          class="relative bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition">
+          Explain
+          <span class="spinner"></span>
+        </button>
+      </div>
+
+      <div id="status" class="mt-2 text-sm text-gray-600"></div>
+    </div>
+
+    <!-- Visualization -->
+    <div class="bg-white p-6 rounded-xl shadow mb-6">
+      <h2 class="text-xl font-semibold mb-3">Visualization</h2>
+      <div id="layers" class="flex gap-6"></div>
+    </div>
+
+    <!-- Explanation -->
+    <div class="bg-white p-6 rounded-xl shadow mb-6">
+      <h2 class="text-xl font-semibold mb-4">Explanation</h2>
+      <pre id="output"
+        class="bg-gray-50 p-4 rounded-lg overflow-auto text-sm h-64 whitespace-pre-wrap"></pre>
+    </div>
+
+  </div>
+
+<script>
+/* MODE */
+function getMode() {
+  const radios = document.getElementsByName("mode");
+  for (const r of radios) if (r.checked) return r.value;
+  return "full";
+}
+/* MAIN EXPLAIN FUNCTION */
+async function explain() {
+  const btn = document.getElementById("explainBtn");
+  btn.classList.add("button-loading");
+
+  let parsedJSON;
+  try {
+    parsedJSON = JSON.parse(document.getElementById("json").value);
+  } catch {
+    alert("Invalid JSON");
+    btn.classList.remove("button-loading");
+    return;
+  }
+
+  const payload = {
+    layers: parsedJSON.layers || [parsedJSON],
+    mode: getMode()
+  };
+
+  document.getElementById("status").textContent = "⏳ Generating...";
+  document.getElementById("output").textContent = "";
+
+  renderAllLayers(payload);
+
+  const response = await fetch("/api/explain", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+const reader = response.body.getReader();
+const decoder = new TextDecoder();
+
+let buffer = "";
+let fullText = "";
+const output = document.getElementById("output");
+
+while (true) {
+  const { value, done } = await reader.read();
+  if (done) break;
+
+  const chunk = decoder.decode(value, { stream: true });
+  buffer += chunk;
+
+  let lines = buffer.split("\n");
+  buffer = lines.pop(); // keep partial JSON object
+
+  for (const line of lines) {
+    const cleaned = line.trim();
+    if (!cleaned || cleaned === "[DONE]") continue;
+
+    try {
+      const jsonLine = cleaned.replace(/^data:\s*/, "");
+        const obj = JSON.parse(jsonLine);
+
+      if (obj.response) {
+        fullText += obj.response;
+        output.textContent = fullText;
+      }
+    } catch (e) {
+      // ignore partial fragments
+    }
+  }
+}
+
+// flush last line if valid
+const trimmed = buffer.trim();
+if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+  try {
+    const obj = JSON.parse(trimmed);
+    if (obj.response) {
+      fullText += obj.response;
+      output.textContent = fullText;
+    }
+  } catch {}
+}
+
+  btn.classList.remove("button-loading");
+  document.getElementById("status").textContent = "✅ Done";
+}
+
+
+/* VISUALIZATION */
+function renderAllLayers(data) {
+  const layersDiv = document.getElementById("layers");
+  layersDiv.innerHTML = "";
+
+  for (const layer of data.layers) {
+    const card = document.createElement("div");
+    card.className =
+      "bg-gray-50 p-4 rounded-xl shadow w-48 text-center";
+
+    card.innerHTML = `
+      <h3 class="text-lg font-semibold mb-1">Layer ${layer.layer}</h3>
+      <p class="text-xs text-gray-500 mb-3">${layer.activation_function}</p>
+      <div id="layer-${layer.layer}-viz"
+           class="flex flex-col items-center"></div>
+    `;
+
+    layersDiv.appendChild(card);
+
+    requestAnimationFrame(() =>
+      renderLayer(layer, `layer-${layer.layer}-viz`)
+    );
+  }
+}
+
+function renderLayer(layer, targetId) {
+  const container = document.getElementById(targetId);
+  container.innerHTML = "";
+
+  const values = layer.post_activation;
+  const topK = layer.top_k_neurons || [];
+  const maxVal = Math.max(...values.map(v => Math.abs(v)), 0.001);
+
+  values.forEach((v, i) => {
+    const div = document.createElement("div");
+    div.className = "neuron";
+
+    div.style.borderColor = topK.includes(i) ? "#2563eb" : "#777";
+    div.style.background =
+      v > 0 ? "#22c55e" :
+      v < 0 ? "#ef4444" :
+      "#aaa";
+
+    div.style.opacity =
+      (0.5 + Math.abs(v) / maxVal * 0.5).toFixed(2);
+
+    div.title = `Neuron ${i}: ${v}`;
+
+    container.appendChild(div);
+  });
+}
+</script>
+
+</body>
+</html>
